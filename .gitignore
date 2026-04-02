@@ -1,0 +1,22 @@
+target/
+*.class
+*.jar
+*.war
+
+# Generated protobuf Java sources
+target/generated-sources/
+
+# IntelliJ IDEA
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# VS Code / Cursor
+.vscode/
+
+# macOS
+.DS_Store
+
+# Application data
+data/

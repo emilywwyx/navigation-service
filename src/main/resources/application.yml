@@ -1,0 +1,29 @@
+spring:
+  application:
+    name: navigation-service
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, metrics
+  endpoint:
+    health:
+      show-details: always
+
+navigation:
+  osm:
+    # Directory containing raw OSM source files (.osm or .osm.pbf)
+    data-path: data/osm
+  graph:
+    # Directory where built NavigationGraph protobuf files are persisted
+    output-path: data/graphs
+    # Set to true to rebuild graphs from the osm.data-path on startup
+    build-on-startup: false
+
+logging:
+  level:
+    com.navigation: DEBUG

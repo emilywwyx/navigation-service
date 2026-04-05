@@ -38,11 +38,11 @@ public class S3ClientConfig {
                 .credentialsProvider(DefaultCredentialsProvider.create())
                 .httpClient(UrlConnectionHttpClient.create());
 
-        // Allow overriding the endpoint (e.g. LocalStack for local dev / CI)
+        // Allow overriding the S3 endpoint for S3-compatible services
         String endpointUrl = config.getS3EndpointUrl();
         if (endpointUrl != null && !endpointUrl.isBlank()) {
             builder.endpointOverride(URI.create(endpointUrl))
-                   .forcePathStyle(true); // required by LocalStack
+                   .forcePathStyle(true);
         }
 
         return builder.build();

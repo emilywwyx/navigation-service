@@ -20,8 +20,6 @@ services:
       CONVERTER_S3_OUTPUT_PREFIX: "maps/"
       CONVERTER_AWS_REGION: "us-east-1"
 
-      # Set to "http://localstack:4566" when testing against LocalStack,
-      # or leave empty to target real AWS S3.
       CONVERTER_S3_ENDPOINT_URL: ""
 
     volumes:

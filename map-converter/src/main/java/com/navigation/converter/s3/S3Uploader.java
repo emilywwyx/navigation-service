@@ -10,7 +10,7 @@ import software.amazon.awssdk.services.s3.model.S3Exception;
 
 /**
  * Uploads serialised {@link com.navigation.proto.NavigationGraph} bytes to
- * Amazon S3 (or any S3-compatible store, e.g. LocalStack for local testing).
+ * Amazon S3.
  *
  */
 @Component

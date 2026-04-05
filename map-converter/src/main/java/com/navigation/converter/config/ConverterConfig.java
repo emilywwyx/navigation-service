@@ -18,7 +18,7 @@ import org.springframework.validation.annotation.Validated;
  * CONVERTER_S3_BUCKET          → converter.s3-bucket
  * CONVERTER_S3_OUTPUT_PREFIX   → converter.s3-output-prefix   (default: maps/)
  * CONVERTER_AWS_REGION         → converter.aws-region         (default: us-east-1)
- * CONVERTER_S3_ENDPOINT_URL    → converter.s3-endpoint-url    (optional, for LocalStack)
+ * CONVERTER_S3_ENDPOINT_URL    → converter.s3-endpoint-url    (optional)
  * </pre>
  *
  * <p>Example Kubernetes Job manifest snippet:
@@ -66,8 +66,7 @@ public class ConverterConfig {
     private String awsRegion = "us-east-1";
 
     /**
-     * Optional custom S3 endpoint URL. Set this to point at LocalStack or
-     * another S3-compatible service during local development / CI.
+     * Optional custom S3 endpoint URL for S3-compatible services.
      * Leave blank to use the standard AWS endpoint.
      */
     private String s3EndpointUrl;

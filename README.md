@@ -30,7 +30,7 @@ NavigationService/
 │
 ├── map-converter/            # Docker / Kubernetes batch job
 │   ├── Dockerfile
-│   ├── docker-compose.yml        # local dev with LocalStack
+│   ├── docker-compose.yml        # local dev
 │   ├── docker-compose.prod.yml   # production (real AWS S3)
 │   ├── .env.example              # environment variable template
 │   └── src/main/java/com/navigation/converter/
@@ -105,7 +105,7 @@ No Spring Boot dependency – usable in any JVM project.
 ```bash
 ./scripts/export-geojson.sh [INPUT_OSM] [OUTPUT_GEOJSON]
 
-# Default paths:
+# Defaults:
 #   input:  <path to OSM map>
 #   output: ./output/navigation-graph.geojson
 ```
@@ -142,45 +142,28 @@ Exit 0 (success) / Exit 1 (failure – Kubernetes Job will retry)
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `CONVERTER_REGION_NAME` | ✓ | – | Region label; used as S3 key suffix |
-| `CONVERTER_OSM_INPUT_PATH` | ✓ | – | Absolute path to `.osm` / `.osm.pbf` **inside the container** |
+| `CONVERTER_OSM_INPUT_PATH` | ✓ | – | Absolute path to `.osm` file **inside the container** |
 | `CONVERTER_S3_BUCKET` | ✓ | – | Target S3 bucket name |
 | `CONVERTER_S3_OUTPUT_PREFIX` | | `maps/` | S3 key prefix; final key = `{prefix}{region}.pb` |
 | `CONVERTER_AWS_REGION` | | `us-east-1` | AWS region |
-| `CONVERTER_S3_ENDPOINT_URL` | | _(empty)_ | Custom S3 endpoint — set to `http://localstack:4566` for local dev, leave empty for real AWS |
 | `AWS_ACCESS_KEY_ID` | | – | Static key — **omit on EC2** (use IAM Instance Profile instead) |
 | `AWS_SECRET_ACCESS_KEY` | | – | Static secret — **omit on EC2** |
 
-### Local development (Docker + LocalStack)
-
-LocalStack runs a local S3-compatible server so you can test the full upload
-flow without touching real AWS.
+### Local development (Docker)
 
 ```bash
 # 1. Build the image (from repo root – needed for multi-module Maven build)
 docker compose -f map-converter/docker-compose.yml build map-converter
 
-# 2. Run: starts LocalStack, creates the bucket, then runs the converter
+# 2. Run the converter
 docker compose -f map-converter/docker-compose.yml run --rm map-converter
-
-# 3. Verify the upload
-docker compose -f map-converter/docker-compose.yml \
-  run --rm \
-  -e AWS_ACCESS_KEY_ID=test \
-  -e AWS_SECRET_ACCESS_KEY=test \
-  amazon/aws-cli:2.15.23 \
-  --endpoint-url http://localstack:4566 \
-  s3 ls s3://navigation-maps/maps/
-
-# 4. Clean up LocalStack and network
-docker compose -f map-converter/docker-compose.yml down
 ```
 
-> **Why `run` instead of `up`?**
-> The `setup` service exits after creating the bucket. Using `up --abort-on-container-exit`
-> would kill LocalStack the moment `setup` finishes, before the converter can connect.
-> `docker compose run` only tracks the target container and leaves dependencies running.
+> Note: S3 upload is a Milestone 1 TODO. Until implemented, the converter
+> will complete the OSM → protobuf conversion and log the graph stats, then
+> fail at the upload step.
 
-### Production (real AWS S3)
+### Production deployment (real AWS S3)
 
 ```bash
 # 1. Copy and fill in the environment template
@@ -190,9 +173,8 @@ cp map-converter/.env.example map-converter/.env
 #   OSM_FILE_HOST_PATH=/path/to/lower-manhattan.osm
 #   CONVERTER_S3_BUCKET=my-navigation-maps
 #   CONVERTER_AWS_REGION=us-east-1
-#   CONVERTER_S3_ENDPOINT_URL=          ← leave empty for real AWS
-#   AWS_ACCESS_KEY_ID=…                 ← delete these two lines if using
-#   AWS_SECRET_ACCESS_KEY=…             ←   IAM Instance Profile on EC2
+#   AWS_ACCESS_KEY_ID=…         ← delete if using IAM Instance Profile
+#   AWS_SECRET_ACCESS_KEY=…     ← delete if using IAM Instance Profile
 
 # 2. Build
 docker compose -f map-converter/docker-compose.prod.yml build map-converter
@@ -204,8 +186,8 @@ docker compose -f map-converter/docker-compose.prod.yml run --rm map-converter
 ### Running on EC2
 
 The recommended setup uses an **IAM Instance Profile** so that no static AWS
-keys are ever stored on the instance — the AWS SDK picks up temporary
-credentials automatically from the EC2 metadata service.
+keys are stored on the instance — the AWS SDK picks up temporary credentials
+automatically from the EC2 metadata service.
 
 #### Step 1 — Create the IAM Instance Profile
 
@@ -235,14 +217,14 @@ bunzip2 new-york-latest.osm.bz2
 # Option B: copy from S3 (if you store raw OSM files there)
 aws s3 cp s3://my-osm-sources/lower-manhattan.osm /data/osm/
 
-# Option C: attach an EBS volume pre-loaded with OSM data (best for large files)
+# Option C: attach an EBS volume pre-loaded with OSM data
 sudo mount /dev/xvdf /data/osm
 ```
 
 #### Step 3 — Clone the repo and run
 
 ```bash
-git clone https://github.com/your-org/NavigationService.git
+git clone git@github.com:da-fan1/NavigationService.git
 cd NavigationService
 
 ./scripts/deploy-ec2.sh \
@@ -256,9 +238,8 @@ The script installs Docker if missing, builds the image, and runs the converter.
 When it finishes:
 
 ```bash
-# Verify the object was uploaded
 aws s3 ls s3://my-navigation-maps/maps/ --region us-east-1
-# 2026-04-04 16:27:19    2537206 lower-manhattan.pb
+# maps/lower-manhattan.pb   2537206 bytes
 ```
 
 ### Kubernetes Job
@@ -268,7 +249,7 @@ aws s3 ls s3://my-navigation-maps/maps/ --region us-east-1
 docker build -f map-converter/Dockerfile -t <registry>/map-converter:latest .
 docker push <registry>/map-converter:latest
 
-# 2. Edit k8s/job.yaml – update image, env vars, PVC / S3 source
+# 2. Edit k8s/job.yaml – update image, env vars, PVC
 vim map-converter/k8s/job.yaml
 
 # 3. Submit
@@ -318,4 +299,30 @@ curl -X POST http://localhost:8080/api/v1/routes \
     "toLat":   40.730, "toLon":  -73.994,
     "algorithm": "A_STAR"
   }'
+```
+
+---
+
+## Milestone 1 TODOs
+
+The following implementations are left as exercises:
+
+| File | Method | Task |
+|---|---|---|
+| `navigation-core/.../OsmGraphBuilder.java` | `build()` | Implement junction detection, way splitting, and edge generation to convert `List<OsmElement>` into a `NavigationGraph` protobuf. Helper methods (`haversineMeters`, `toRoadType`, `isRoutable`, `isOneWay`, etc.) are provided. |
+| `map-converter/.../S3Uploader.java` | `upload()` | Use AWS SDK v2 `PutObject` to upload serialised protobuf bytes to S3. |
+| `map-converter/.../S3Uploader.java` | `verifyBucketAccess()` | Use `HeadBucket` for a fail-fast preflight check at task startup. |
+
+### Verifying your implementation
+
+```bash
+# Run the unit tests (OsmGraphBuilderTest validates graph building logic)
+./scripts/run-tests.sh
+
+# Run the integration test with a real OSM file
+./scripts/run-tests.sh --all
+
+# Build and run in Docker to test the full pipeline
+docker compose -f map-converter/docker-compose.yml build map-converter
+docker compose -f map-converter/docker-compose.yml run --rm map-converter
 ```

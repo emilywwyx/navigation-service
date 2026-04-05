@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: map-converter
+  # No HTTP server – this is a one-shot batch task
+  main:
+    web-application-type: none
+
+# All converter.* properties are set via environment variables at runtime.
+# The defaults here are only for documentation purposes.
+# Mandatory env vars (no default): CONVERTER_REGION_NAME, CONVERTER_OSM_INPUT_PATH, CONVERTER_S3_BUCKET
+converter:
+  s3-output-prefix: "maps/"
+  aws-region: "us-east-1"
+  s3-endpoint-url: ""   # leave blank for real AWS;
+
+logging:
+  level:
+    com.navigation: INFO
+  pattern:
+    # Structured-friendly format: timestamp level logger message
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSZ} %-5level [%logger{36}] %msg%n"

@@ -1,107 +1,321 @@
 # NavigationService
 
-A Spring Boot service that processes [OpenStreetMap](https://www.openstreetmap.org/) (OSM) data and converts it into a simplified navigation graph defined as [Protocol Buffers](https://protobuf.dev/).
+A monorepo for building and serving navigation graphs derived from
+[OpenStreetMap](https://www.openstreetmap.org/) data.
 
-## Architecture
+| Module | Description |
+|---|---|
+| [`navigation-core/`](#navigation-core) | Shared library – protobuf schema, OSM parser, graph builder |
+| [`map-converter/`](#map-converter) | Batch task – OSM → NavigationGraph → S3 (Docker / Kubernetes) |
+| [`navigation-service/`](#navigation-service) | Spring Boot REST API – routing queries on pre-built graphs |
+
+---
+
+## Repository layout
 
 ```
-src/
-├── main/
-│   ├── proto/
-│   │   └── map_data.proto          # NavigationGraph, NavigationNode, NavigationEdge
-│   ├── java/com/navigation/service/
-│   │   ├── NavigationServiceApplication.java
-│   │   ├── config/
-│   │   │   └── AppConfig.java      # application.yml bindings
-│   │   ├── controller/
-│   │   │   └── GraphController.java  # REST API
-│   │   ├── service/
-│   │   │   ├── OsmDataProcessor.java # orchestrates parse → build → persist
-│   │   │   ├── GraphService.java     # in-memory graph cache
-│   │   │   └── osm/
-│   │   │       ├── OsmElement.java   # sealed Node / Way / Relation types
-│   │   │       ├── OsmParser.java    # parser strategy interface
-│   │   │       ├── OsmXmlParser.java # .osm XML implementation (TODO)
-│   │   │       ├── OsmPbfParser.java # .osm.pbf binary implementation (TODO)
-│   │   │       └── OsmGraphBuilder.java # OSM → NavigationGraph conversion
-│   │   ├── model/
-│   │   │   └── GraphSummary.java    # lightweight REST DTO
-│   │   └── exception/
-│   │       └── GlobalExceptionHandler.java
-│   └── resources/
-│       └── application.yml
-└── test/
-    └── java/com/navigation/service/
-        ├── NavigationServiceApplicationTest.java
-        └── service/osm/OsmGraphBuilderTest.java
+NavigationService/
+├── navigation-core/          # shared library (no Spring dependency)
+│   ├── src/main/proto/
+│   │   └── map_data.proto    # NavigationGraph, NavigationNode, NavigationEdge (protobuf)
+│   └── src/main/java/com/navigation/core/
+│       ├── osm/
+│       │   ├── OsmElement.java        # Node / Way / Relation value types
+│       │   ├── OsmParser.java         # parser interface
+│       │   ├── OsmXmlParser.java      # SAX streaming parser for .osm XML
+│       │   ├── OsmGraphBuilder.java   # junction detection + way splitting → graph
+│       │   └── OsmParseException.java
+│       └── export/
+│           └── GraphToGeoJson.java    # NavigationGraph → GeoJSON for visualisation
+│
+├── map-converter/            # Docker / Kubernetes batch job
+│   ├── Dockerfile
+│   ├── docker-compose.yml        # local dev with LocalStack
+│   ├── docker-compose.prod.yml   # production (real AWS S3)
+│   ├── .env.example              # environment variable template
+│   └── src/main/java/com/navigation/converter/
+│       ├── MapConverterApplication.java
+│       ├── config/
+│       │   ├── ConverterConfig.java   # all config via env vars
+│       │   └── S3ClientConfig.java    # AWS SDK v2 S3Client
+│       ├── task/
+│       │   └── MapConversionTask.java # validate → convert → upload
+│       ├── osm/
+│       │   └── OsmToGraphConverter.java
+│       └── s3/
+│           └── S3Uploader.java        # PutObject + HeadBucket preflight
+│
+├── navigation-service/       # Spring Boot REST API
+│   └── src/main/java/com/navigation/service/
+│       ├── controller/        # GraphController, RouteController
+│       ├── service/           # OsmDataProcessor, GraphService, RouteService
+│       ├── routing/           # InMemoryGraph, DijkstraRouter, AStarRouter
+│       └── storage/           # GraphStore, InMemoryGraphStore, LmdbGraphStore
+│
+├── scripts/
+│   ├── run-tests.sh           # run navigation-core unit + integration tests
+│   ├── export-geojson.sh      # OSM → GeoJSON for visualisation
+│   └── deploy-ec2.sh          # build + run on EC2
+│
+├── mvnw                       # Maven wrapper (downloads Maven 3.9.6 automatically)
+└── pom.xml                    # parent POM
 ```
 
-## Protobuf Data Model
+---
 
-| Message            | Description                                              |
-|--------------------|----------------------------------------------------------|
-| `NavigationNode`   | Routing point (junction or endpoint) with lat/lon        |
-| `NavigationEdge`   | Directed road segment with distance, road type, geometry |
-| `NavigationGraph`  | Complete graph: nodes + edges + bounding box + metadata  |
-| `BoundingBox`      | Geographic extent of the graph                           |
-| `GeoPoint`         | Lat/lon coordinate (used in edge shape)                  |
+## navigation-core
 
-## REST API
+Pure Java library shared by `map-converter` and `navigation-service`.
+No Spring Boot dependency – usable in any JVM project.
 
-| Method | Path                                      | Description                        |
-|--------|-------------------------------------------|------------------------------------|
-| `POST` | `/api/v1/graphs/ingest?filePath=…&regionName=…` | Parse OSM file, build & persist graph |
-| `GET`  | `/api/v1/graphs/{regionName}`             | Get graph summary metadata         |
+### Conversion pipeline
 
-## Getting Started
+```
+.osm
+      │
+      ▼  OsmXmlParser (SAX)
+  List<OsmElement>  (Node, Way, Relation)
+      │
+      ▼  OsmGraphBuilder
+         1. Index all nodes → Map<id, (lat, lon)>
+         2. Filter routable ways (highway=* tags)
+         3. Count cross-way node references → detect junctions
+         4. Walk each way, split at junctions → NavigationEdge
+            (intermediate nodes → edge.shape geometry)
+         5. Emit reverse edges for bidirectional roads;
+            honour oneway=yes / oneway=-1 / motorway / roundabout
+  NavigationGraph protobuf
+      │
+      ▼  graph.toByteArray()    →  S3  (map-converter)
+      ▼  GraphToGeoJson          →  .geojson  (visualisation)
+```
 
-### Prerequisites
-
-- Java 21+
-- Maven 3.9+
-- `protoc` is downloaded automatically by the Maven plugin
-
-### Build
+### Running tests
 
 ```bash
-mvn clean package
+# Unit tests (fast, ~15 s)
+./scripts/run-tests.sh
+
+# Unit + integration test (processes the real OSM file, prints full stats)
+./scripts/run-tests.sh --all
 ```
 
-### Run
+### Exporting GeoJSON for visualisation
 
 ```bash
-mvn spring-boot:run
+./scripts/export-geojson.sh [INPUT_OSM] [OUTPUT_GEOJSON]
+
+# Default paths:
+#   input:  <path to OSM map>
+#   output: ./output/navigation-graph.geojson
 ```
 
-### Ingest an OSM file
+Drop the output file into [geojson.io](https://geojson.io) to see the graph:
+- **Lines** – road edges (name, road type, speed limit, full geometry)
+- **Points** – junction nodes (≥ 3 edges)
+
+---
+
+## map-converter
+
+Standalone batch task: one container, one OSM region, one S3 upload.
+Designed to run as a **Docker container** today and as a **Kubernetes Job** in future.
+
+### Pipeline
+
+```
+Container start
+  │
+  ├─ Phase 0: preflight – HeadBucket (fail-fast on bad credentials / missing bucket)
+  │
+  ├─ Phase 1: convert   – OsmXmlParser → OsmGraphBuilder → NavigationGraph
+  │
+  ├─ Phase 2: serialise – NavigationGraph.toByteArray()  →  binary protobuf
+  │
+  └─ Phase 3: upload    – S3Uploader.upload() → s3://{bucket}/{prefix}{region}.pb
+
+Exit 0 (success) / Exit 1 (failure – Kubernetes Job will retry)
+```
+
+### Environment variables
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `CONVERTER_REGION_NAME` | ✓ | – | Region label; used as S3 key suffix |
+| `CONVERTER_OSM_INPUT_PATH` | ✓ | – | Absolute path to `.osm` / `.osm.pbf` **inside the container** |
+| `CONVERTER_S3_BUCKET` | ✓ | – | Target S3 bucket name |
+| `CONVERTER_S3_OUTPUT_PREFIX` | | `maps/` | S3 key prefix; final key = `{prefix}{region}.pb` |
+| `CONVERTER_AWS_REGION` | | `us-east-1` | AWS region |
+| `CONVERTER_S3_ENDPOINT_URL` | | _(empty)_ | Custom S3 endpoint — set to `http://localstack:4566` for local dev, leave empty for real AWS |
+| `AWS_ACCESS_KEY_ID` | | – | Static key — **omit on EC2** (use IAM Instance Profile instead) |
+| `AWS_SECRET_ACCESS_KEY` | | – | Static secret — **omit on EC2** |
+
+### Local development (Docker + LocalStack)
+
+LocalStack runs a local S3-compatible server so you can test the full upload
+flow without touching real AWS.
 
 ```bash
-# Download a small extract from Geofabrik (e.g. Monaco)
-curl -O https://download.geofabrik.de/europe/monaco-latest.osm.pbf
+# 1. Build the image (from repo root – needed for multi-module Maven build)
+docker compose -f map-converter/docker-compose.yml build map-converter
 
-# Move it to the configured data directory
-mkdir -p data/osm
-mv monaco-latest.osm.pbf data/osm/
+# 2. Run: starts LocalStack, creates the bucket, then runs the converter
+docker compose -f map-converter/docker-compose.yml run --rm map-converter
 
-# Trigger ingestion via the API
-curl -X POST "http://localhost:8080/api/v1/graphs/ingest?filePath=$(pwd)/data/osm/monaco-latest.osm.pbf&regionName=monaco"
+# 3. Verify the upload
+docker compose -f map-converter/docker-compose.yml \
+  run --rm \
+  -e AWS_ACCESS_KEY_ID=test \
+  -e AWS_SECRET_ACCESS_KEY=test \
+  amazon/aws-cli:2.15.23 \
+  --endpoint-url http://localstack:4566 \
+  s3 ls s3://navigation-maps/maps/
+
+# 4. Clean up LocalStack and network
+docker compose -f map-converter/docker-compose.yml down
 ```
 
-## Configuration
+> **Why `run` instead of `up`?**
+> The `setup` service exits after creating the bucket. Using `up --abort-on-container-exit`
+> would kill LocalStack the moment `setup` finishes, before the converter can connect.
+> `docker compose run` only tracks the target container and leaves dependencies running.
 
-All settings live under the `navigation` prefix in `application.yml`:
+### Production (real AWS S3)
 
-| Key                                  | Default        | Description                              |
-|--------------------------------------|----------------|------------------------------------------|
-| `navigation.osm.data-path`           | `data/osm`     | Directory for raw OSM input files        |
-| `navigation.graph.output-path`       | `data/graphs`  | Directory for persisted `.pb` graph files|
-| `navigation.graph.build-on-startup`  | `false`        | Auto-build graphs on application startup |
+```bash
+# 1. Copy and fill in the environment template
+cp map-converter/.env.example map-converter/.env
+# Edit .env:
+#   CONVERTER_REGION_NAME=lower-manhattan
+#   OSM_FILE_HOST_PATH=/path/to/lower-manhattan.osm
+#   CONVERTER_S3_BUCKET=my-navigation-maps
+#   CONVERTER_AWS_REGION=us-east-1
+#   CONVERTER_S3_ENDPOINT_URL=          ← leave empty for real AWS
+#   AWS_ACCESS_KEY_ID=…                 ← delete these two lines if using
+#   AWS_SECRET_ACCESS_KEY=…             ←   IAM Instance Profile on EC2
 
-## Roadmap
+# 2. Build
+docker compose -f map-converter/docker-compose.prod.yml build map-converter
 
-- [ ] Implement `OsmXmlParser` (SAX streaming)
-- [ ] Implement `OsmPbfParser` (block decoding via osmosis-osm-binary)
-- [ ] Complete `OsmGraphBuilder` (junction detection, way splitting, bidirectional edges)
-- [ ] Add routing algorithm (Dijkstra / A*)
-- [ ] Add route query API (`GET /api/v1/routes?from=…&to=…`)
-- [ ] Docker / container support
+# 3. Run
+docker compose -f map-converter/docker-compose.prod.yml run --rm map-converter
+```
+
+### Running on EC2
+
+The recommended setup uses an **IAM Instance Profile** so that no static AWS
+keys are ever stored on the instance — the AWS SDK picks up temporary
+credentials automatically from the EC2 metadata service.
+
+#### Step 1 — Create the IAM Instance Profile
+
+Attach a role with this inline policy to your EC2 instance:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": ["s3:PutObject", "s3:HeadBucket"],
+    "Resource": [
+      "arn:aws:s3:::YOUR_BUCKET_NAME",
+      "arn:aws:s3:::YOUR_BUCKET_NAME/*"
+    ]
+  }]
+}
+```
+
+#### Step 2 — Get the OSM file onto the instance
+
+```bash
+# Option A: download from Geofabrik
+wget https://download.geofabrik.de/north-america/us/new-york-latest.osm.bz2
+bunzip2 new-york-latest.osm.bz2
+
+# Option B: copy from S3 (if you store raw OSM files there)
+aws s3 cp s3://my-osm-sources/lower-manhattan.osm /data/osm/
+
+# Option C: attach an EBS volume pre-loaded with OSM data (best for large files)
+sudo mount /dev/xvdf /data/osm
+```
+
+#### Step 3 — Clone the repo and run
+
+```bash
+git clone https://github.com/your-org/NavigationService.git
+cd NavigationService
+
+./scripts/deploy-ec2.sh \
+  --region     lower-manhattan \
+  --osm-file   /data/osm/lower-manhattan.osm \
+  --bucket     my-navigation-maps \
+  --aws-region us-east-1
+```
+
+The script installs Docker if missing, builds the image, and runs the converter.
+When it finishes:
+
+```bash
+# Verify the object was uploaded
+aws s3 ls s3://my-navigation-maps/maps/ --region us-east-1
+# 2026-04-04 16:27:19    2537206 lower-manhattan.pb
+```
+
+### Kubernetes Job
+
+```bash
+# 1. Build and push to your container registry
+docker build -f map-converter/Dockerfile -t <registry>/map-converter:latest .
+docker push <registry>/map-converter:latest
+
+# 2. Edit k8s/job.yaml – update image, env vars, PVC / S3 source
+vim map-converter/k8s/job.yaml
+
+# 3. Submit
+kubectl apply -f map-converter/k8s/job.yaml
+
+# 4. Monitor
+kubectl logs -f job/map-converter-lower-manhattan
+```
+
+**Parallel multi-region processing:** submit one Job per region. Kubernetes
+schedules them independently across nodes. For large-scale fan-out, use
+[Argo Workflows](https://argoproj.github.io/argo-workflows/) or
+[Kueue](https://kueue.sigs.k8s.io/) to manage the job queue.
+
+---
+
+## navigation-service
+
+Spring Boot REST API that loads pre-built `NavigationGraph` protobufs and
+serves shortest-path routing queries.
+
+### REST API
+
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/api/v1/graphs/ingest?filePath=…&regionName=…` | Parse OSM file, build and persist graph |
+| `GET` | `/api/v1/graphs` | List all stored regions |
+| `GET` | `/api/v1/graphs/{regionName}` | Get graph summary |
+| `DELETE` | `/api/v1/graphs/{regionName}` | Delete stored graph |
+| `POST` | `/api/v1/routes` | Compute shortest-path route |
+
+### Quick start
+
+```bash
+# Start the service (downloads Maven on first run via mvnw)
+./mvnw spring-boot:run -pl navigation-service
+
+# Ingest an OSM file
+curl -X POST "http://localhost:8080/api/v1/graphs/ingest?filePath=/path/to/map.osm&regionName=manhattan"
+
+# Query a route
+curl -X POST http://localhost:8080/api/v1/routes \
+  -H "Content-Type: application/json" \
+  -d '{
+    "regionName": "manhattan",
+    "fromLat": 40.712, "fromLon": -74.006,
+    "toLat":   40.730, "toLon":  -73.994,
+    "algorithm": "A_STAR"
+  }'
+```

@@ -1,0 +1,91 @@
+syntax = "proto3";
+
+package navigation;
+
+option java_package = "com.navigation.proto";
+option java_outer_classname = "MapDataProto";
+option java_multiple_files = true;
+
+// ─── Primitives ──────────────────────────────────────────────────────────────
+
+// A geographic coordinate.
+message GeoPoint {
+  double latitude  = 1;
+  double longitude = 2;
+}
+
+// Axis-aligned bounding box for a region.
+message BoundingBox {
+  double min_lat = 1;
+  double max_lat = 2;
+  double min_lon = 3;
+  double max_lon = 4;
+}
+
+// ─── Road classification ──────────────────────────────────────────────────────
+
+enum RoadType {
+  ROAD_TYPE_UNKNOWN    = 0;
+  ROAD_TYPE_MOTORWAY   = 1;
+  ROAD_TYPE_TRUNK      = 2;
+  ROAD_TYPE_PRIMARY    = 3;
+  ROAD_TYPE_SECONDARY  = 4;
+  ROAD_TYPE_TERTIARY   = 5;
+  ROAD_TYPE_RESIDENTIAL = 6;
+  ROAD_TYPE_SERVICE    = 7;
+  ROAD_TYPE_FOOTWAY    = 8;
+  ROAD_TYPE_CYCLEWAY   = 9;
+  ROAD_TYPE_PATH       = 10;
+}
+
+// ─── Graph nodes ──────────────────────────────────────────────────────────────
+
+// A single intersection or routing point derived from OSM node data.
+message NavigationNode {
+  int64    id        = 1;
+  GeoPoint position  = 2;
+
+  // True if this node is a junction (connects ≥3 edges).
+  bool     junction  = 3;
+}
+
+// ─── Graph edges ──────────────────────────────────────────────────────────────
+
+// A directed road segment between two NavigationNodes.
+// Bidirectional roads are represented as two separate edges.
+message NavigationEdge {
+  int64    id              = 1;
+  int64    from_node_id    = 2;
+  int64    to_node_id      = 3;
+
+  // Haversine distance in meters.
+  double   distance_meters = 4;
+
+  RoadType road_type       = 5;
+  string   name            = 6;
+
+  // Speed limit in km/h; 0 means not specified.
+  int32    max_speed_kmh   = 7;
+
+  // Shape of the road segment (intermediate geometry points, excluding endpoints).
+  repeated GeoPoint shape  = 8;
+}
+
+// ─── Navigation graph ─────────────────────────────────────────────────────────
+
+// The complete simplified navigation graph for a geographic region.
+// Produced by OsmGraphBuilder from raw OSM data.
+message NavigationGraph {
+  repeated NavigationNode nodes       = 1;
+  repeated NavigationEdge edges       = 2;
+  BoundingBox             bounding_box = 3;
+
+  // Human-readable region label (e.g. city or file name).
+  string  region_name   = 4;
+
+  // Unix timestamp (seconds) when this graph was built.
+  int64   created_at_epoch = 5;
+
+  // OSM data source version string for traceability.
+  string  osm_version   = 6;
+}

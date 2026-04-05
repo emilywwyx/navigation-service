@@ -1,0 +1,31 @@
+services:
+
+  # ── Map Converter – Production / EC2 ──────────────────────────────────────
+  #
+  # Runs against a real AWS S3 bucket.  No LocalStack.  No fake credentials.
+  #
+  # Prerequisites:
+  #   1. The target S3 bucket already exists.
+  #   2. AWS credentials are available via ONE of:
+  #        a) EC2 IAM Instance Profile (recommended – no keys needed)
+  #        b) ECS/EKS task role / IRSA
+  #        c) .env file with AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (least preferred)
+  #   3. The OSM source file is accessible on the host at OSM_FILE_HOST_PATH.
+  #
+  # Usage:
+  #   cp map-converter/.env.example map-converter/.env   # fill in values
+  #   docker compose -f map-converter/docker-compose.prod.yml run --rm map-converter
+  #
+  map-converter:
+    build:
+      context: ..
+      dockerfile: map-converter/Dockerfile
+    env_file:
+      # Copy .env.example → .env and fill in your values.
+      # If running on EC2 with an IAM Instance Profile, omit the AWS_* key lines.
+      - .env
+    volumes:
+      # Mount the OSM source file into the container.
+      # Set OSM_FILE_HOST_PATH in .env to the absolute path on the host.
+      - ${OSM_FILE_HOST_PATH}:/data/input.osm:ro
+    restart: "no"   # run-once job semantics

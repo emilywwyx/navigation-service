@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
-import software.amazon.awssdk.services.s3.model.S3Exception;
+import software.amazon.awssdk.core.exception.SdkException;
 
 /**
  * Uploads serialised {@link com.navigation.proto.NavigationGraph} bytes to
@@ -38,52 +38,43 @@ public class S3Uploader {
      * @throws S3UploadException if the upload fails
      */
     public void upload(String bucket, String key, byte[] payload) {
-        // Milestone 1 TODO: implement S3 upload.
-        //
-        // Skeleton to get you started:
-        //
-        //   log.info("Uploading {} bytes to s3://{}/{}", payload.length, bucket, key);
-        //
-        //   PutObjectRequest request = PutObjectRequest.builder()
-        //       .bucket(bucket)
-        //       .key(key)
-        //       .contentType(CONTENT_TYPE_PROTOBUF)
-        //       .contentLength((long) payload.length)
-        //       .build();
-        //
-        //   try {
-        //       var response = s3Client.putObject(request, RequestBody.fromBytes(payload));
-        //       log.info("Upload complete. ETag: {}", response.eTag());
-        //   } catch (S3Exception e) {
-        //       throw new S3UploadException(
-        //           "Failed to upload to s3://" + bucket + "/" + key, e);
-        //   }
+        log.info("Uploading {} bytes to s3://{}/{}", payload.length, bucket, key);
 
-        throw new UnsupportedOperationException(
-                "Milestone 1 TODO: implement S3Uploader.upload() – see the Javadoc for guidance");
+        PutObjectRequest request = PutObjectRequest.builder()
+                .bucket(bucket)
+                .key(key)
+                .contentType(CONTENT_TYPE_PROTOBUF)
+                .contentLength((long) payload.length)
+                .build();
+
+        try {
+            var response = s3Client.putObject(request, RequestBody.fromBytes(payload));
+            log.info("Upload complete. ETag: {}", response.eTag());
+        } catch (SdkException e) { // S3Exception (4xx/5xx) or SdkClientException (no creds, network)
+            throw new S3UploadException("Failed to upload to s3://" + bucket + "/" + key, e);
+        }
     }
 
     /**
-     * Verify that the target bucket exists and the configured credentials have
-     * write access to it.  Called at task startup as a fail-fast preflight check.
+     * Verify that the target bucket exists and the configured credentials can
+     * reach it.  Called at task startup as a fail-fast preflight check, so a bad
+     * bucket name or missing IAM permission fails in milliseconds rather than
+     * after a multi-minute OSM conversion.
+     *
+     * <p>IAM note: {@code HeadBucket} is authorised by the {@code s3:ListBucket}
+     * permission (there is no {@code s3:HeadBucket} IAM action).
      *
      * @param bucket bucket name to probe
      * @throws S3UploadException if the bucket is not accessible
      */
     public void verifyBucketAccess(String bucket) {
-        // Milestone 1 TODO: implement bucket preflight check.
-        //
-        // Skeleton:
-        //
-        //   try {
-        //       s3Client.headBucket(r -> r.bucket(bucket));
-        //       log.info("S3 bucket '{}' is accessible", bucket);
-        //   } catch (S3Exception e) {
-        //       throw new S3UploadException(
-        //           "Cannot access S3 bucket '" + bucket + "': " + e.getMessage(), e);
-        //   }
-
-        log.warn("verifyBucketAccess() not yet implemented – skipping preflight for '{}'", bucket);
+        try {
+            s3Client.headBucket(r -> r.bucket(bucket));
+            log.info("S3 bucket '{}' is accessible", bucket);
+        } catch (SdkException e) { // S3Exception (4xx/5xx) or SdkClientException (no creds, network)
+            throw new S3UploadException(
+                    "Cannot access S3 bucket '" + bucket + "': " + e.getMessage(), e);
+        }
     }
 
     // ── Exception type ────────────────────────────────────────────────────────

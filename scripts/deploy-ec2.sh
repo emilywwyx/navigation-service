@@ -14,7 +14,7 @@
 # IAM Instance Profile – minimum S3 policy required:
 #   {
 #     "Effect": "Allow",
-#     "Action": ["s3:PutObject", "s3:HeadBucket"],
+#     "Action": ["s3:PutObject", "s3:ListBucket"],   // HeadBucket needs s3:ListBucket
 #     "Resource": [
 #       "arn:aws:s3:::YOUR_BUCKET_NAME",
 #       "arn:aws:s3:::YOUR_BUCKET_NAME/*"
@@ -72,7 +72,7 @@ echo "  map-converter  EC2 Deployment"
 echo "════════════════════════════════════════════════════════"
 echo "  Region name  : ${CONVERTER_REGION_NAME}"
 echo "  OSM file     : ${OSM_FILE_HOST_PATH}"
-echo "  S3 target    : s3://${CONVERTER_S3_BUCKET}/${CONVERTER_S3_OUTPUT_PREFIX}${CONVERTER_REGION_NAME}.pb"
+echo "  S3 target    : s3://${CONVERTER_S3_BUCKET}/${CONVERTER_S3_OUTPUT_PREFIX}${CONVERTER_REGION_NAME}/<UTC-timestamp>.pb"
 echo "  AWS region   : ${CONVERTER_AWS_REGION}"
 echo "  Credentials  : IAM Instance Profile (no static keys needed)"
 echo ""
@@ -117,7 +117,7 @@ docker compose \
 
 echo ""
 echo "✓ Conversion complete."
-echo "  Output: s3://${CONVERTER_S3_BUCKET}/${CONVERTER_S3_OUTPUT_PREFIX}${CONVERTER_REGION_NAME}.pb"
+echo "  Output: s3://${CONVERTER_S3_BUCKET}/${CONVERTER_S3_OUTPUT_PREFIX}${CONVERTER_REGION_NAME}/<UTC-timestamp>.pb"
 echo ""
 echo "Verify with:"
-echo "  aws s3 ls s3://${CONVERTER_S3_BUCKET}/${CONVERTER_S3_OUTPUT_PREFIX} --region ${CONVERTER_AWS_REGION}"
+echo "  aws s3 ls s3://${CONVERTER_S3_BUCKET}/${CONVERTER_S3_OUTPUT_PREFIX}${CONVERTER_REGION_NAME}/ --region ${CONVERTER_AWS_REGION}"

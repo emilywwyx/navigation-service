@@ -24,6 +24,8 @@ services:
 
     volumes:
       # Mount the OSM source file into the container.
-      - <path to OSM map>:/data/lower-manhattan.osm:ro
+      # Host path of the .osm file. Defaults to <repo>/data/osm/input.osm
+      # (data/ is git-ignored); override with OSM_FILE_HOST_PATH=/abs/path.osm
+      - ${OSM_FILE_HOST_PATH:-../data/osm/input.osm}:/data/lower-manhattan.osm:ro
 
     restart: "no"   # run-once job semantics

@@ -20,8 +20,19 @@ services:
     build:
       context: ..
       dockerfile: map-converter/Dockerfile
+    # Optional: map-converter/.env (manual runs, may hold static AWS keys).
+    # deploy-ec2.sh does not create it – it passes --env-file, which only feeds
+    # the ${VAR} interpolation below.
     env_file:
-      - .env
+      - path: .env
+        required: false
+    environment:
+      CONVERTER_REGION_NAME: ${CONVERTER_REGION_NAME:?CONVERTER_REGION_NAME is required}
+      CONVERTER_S3_BUCKET: ${CONVERTER_S3_BUCKET:?CONVERTER_S3_BUCKET is required}
+      CONVERTER_S3_OUTPUT_PREFIX: ${CONVERTER_S3_OUTPUT_PREFIX:-maps/}
+      CONVERTER_AWS_REGION: ${CONVERTER_AWS_REGION:-us-east-1}
+      # Fixed: matches the container side of the volume mount below.
+      CONVERTER_OSM_INPUT_PATH: /data/input.osm
     volumes:
       - ${OSM_FILE_HOST_PATH}:/data/input.osm:ro
     restart: "no"

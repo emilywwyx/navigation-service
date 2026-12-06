@@ -18,7 +18,7 @@ import java.nio.file.Path;
  *   1. Validate input  →  OSM file exists and is readable
  *   2. Convert         →  OSM file → NavigationGraph (protobuf)
  *   3. Serialise       →  NavigationGraph → raw bytes
- *   4. Upload          →  bytes → S3 object at s3://{bucket}/{key}
+ *   4. Upload          →  bytes → s3://{bucket}/{prefix}{region}/{version}.pb
  * </pre>
  *
  * <p>This class is deliberately kept thin – each step is delegated to a
@@ -61,7 +61,8 @@ public class MapConversionTask {
         log.info("=== Map Conversion Task starting ===");
         log.info("  region       : {}", config.getRegionName());
         log.info("  input file   : {}", config.getOsmInputPath());
-        log.info("  s3 target    : s3://{}/{}", config.getS3Bucket(), config.s3OutputKey());
+        log.info("  s3 target    : s3://{}/{}{}/<version>.pb",
+                config.getS3Bucket(), config.getS3OutputPrefix(), config.getRegionName());
 
         // ── Phase 0: preflight checks ─────────────────────────────────────────
         s3Uploader.verifyBucketAccess(config.getS3Bucket());
@@ -73,13 +74,13 @@ public class MapConversionTask {
         logGraphStats(graph);
 
         // ── Phase 2: serialise to protobuf bytes ──────────────────────────────
-        // TODO: NavigationGraph.toByteArray() is already implemented by protobuf.
-        //   Replace the stub below once OsmToGraphConverter is fully implemented.
         byte[] graphBytes = graph.toByteArray();
         log.info("Serialised NavigationGraph: {} bytes", graphBytes.length);
 
         // ── Phase 3: upload to S3 ─────────────────────────────────────────────
-        s3Uploader.upload(config.getS3Bucket(), config.s3OutputKey(), graphBytes);
+        // Versioned key – each run adds a new object instead of overwriting.
+        String key = config.s3OutputKey(graph.getCreatedAtEpoch());
+        s3Uploader.upload(config.getS3Bucket(), key, graphBytes);
 
         log.info("=== Map Conversion Task completed successfully ===");
     }

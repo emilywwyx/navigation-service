@@ -132,7 +132,8 @@ Container start
   │
   ├─ Phase 2: serialise – NavigationGraph.toByteArray()  →  binary protobuf
   │
-  └─ Phase 3: upload    – S3Uploader.upload() → s3://{bucket}/{prefix}{region}.pb
+  └─ Phase 3: upload    – S3Uploader.upload() → s3://{bucket}/{prefix}{region}/{yyyyMMddTHHmmssZ}.pb
+                          (one new object per run – older versions are kept)
 
 Exit 0 (success) / Exit 1 (failure – Kubernetes Job will retry)
 ```
@@ -141,10 +142,10 @@ Exit 0 (success) / Exit 1 (failure – Kubernetes Job will retry)
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `CONVERTER_REGION_NAME` | ✓ | – | Region label; used as S3 key suffix |
+| `CONVERTER_REGION_NAME` | ✓ | – | Region label; S3 key = `{prefix}{region}/{version}.pb` |
 | `CONVERTER_OSM_INPUT_PATH` | ✓ | – | Absolute path to `.osm` file **inside the container** |
 | `CONVERTER_S3_BUCKET` | ✓ | – | Target S3 bucket name |
-| `CONVERTER_S3_OUTPUT_PREFIX` | | `maps/` | S3 key prefix; final key = `{prefix}{region}.pb` |
+| `CONVERTER_S3_OUTPUT_PREFIX` | | `maps/` | S3 key prefix; final key = `{prefix}{region}/{yyyyMMddTHHmmssZ}.pb` |
 | `CONVERTER_AWS_REGION` | | `us-east-1` | AWS region |
 | `AWS_ACCESS_KEY_ID` | | – | Static key — **omit on EC2** (use IAM Instance Profile instead) |
 | `AWS_SECRET_ACCESS_KEY` | | – | Static secret — **omit on EC2** |
@@ -156,12 +157,12 @@ Exit 0 (success) / Exit 1 (failure – Kubernetes Job will retry)
 docker compose -f map-converter/docker-compose.yml build map-converter
 
 # 2. Run the converter
-docker compose -f map-converter/docker-compose.yml run --rm map-converter
+OSM_FILE_HOST_PATH=$PWD/data/osm/my-region.osm \
+  docker compose -f map-converter/docker-compose.yml run --rm map-converter
 ```
 
-> Note: S3 upload is a Milestone 1 TODO. Until implemented, the converter
-> will complete the OSM → protobuf conversion and log the graph stats, then
-> fail at the upload step.
+> Note: the converter runs an S3 `HeadBucket` preflight first, so without AWS
+> credentials it fails fast before converting.
 
 ### Production deployment (real AWS S3)
 
@@ -198,7 +199,7 @@ Attach a role with this inline policy to your EC2 instance:
   "Version": "2012-10-17",
   "Statement": [{
     "Effect": "Allow",
-    "Action": ["s3:PutObject", "s3:HeadBucket"],
+    "Action": ["s3:PutObject", "s3:ListBucket"],
     "Resource": [
       "arn:aws:s3:::YOUR_BUCKET_NAME",
       "arn:aws:s3:::YOUR_BUCKET_NAME/*"
@@ -238,8 +239,9 @@ The script installs Docker if missing, builds the image, and runs the converter.
 When it finishes:
 
 ```bash
-aws s3 ls s3://my-navigation-maps/maps/ --region us-east-1
-# maps/lower-manhattan.pb   2537206 bytes
+aws s3 ls s3://my-navigation-maps/maps/lower-manhattan/ --region us-east-1
+# 20261205T214100Z.pb   2537206
+# 20261206T090000Z.pb   2537310   ← latest version = last key
 ```
 
 ### Kubernetes Job

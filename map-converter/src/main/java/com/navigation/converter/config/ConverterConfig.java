@@ -57,7 +57,7 @@ public class ConverterConfig {
 
     /**
      * S3 key prefix for the output object.
-     * The final key will be {@code <prefix><regionName>.pb}.
+     * The final key will be {@code <prefix><regionName>/<version>.pb}.
      * Default: {@code maps/}
      */
     private String s3OutputPrefix = "maps/";
@@ -73,12 +73,23 @@ public class ConverterConfig {
 
     // ── Derived helpers ───────────────────────────────────────────────────────
 
+    private static final java.time.format.DateTimeFormatter VERSION_FORMAT =
+            java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
+                    .withZone(java.time.ZoneOffset.UTC);
+
     /**
-     * The full S3 object key for the output file:
-     * {@code <s3OutputPrefix><regionName>.pb}
+     * The versioned S3 object key for one conversion run:
+     * {@code <s3OutputPrefix><regionName>/<yyyyMMdd'T'HHmmss'Z'>.pb}
+     *
+     * <p>Every run writes a new object, so all previously produced graphs are
+     * kept. The UTC timestamp sorts lexicographically, so the latest version
+     * of a region is simply the last key under {@code <prefix><regionName>/}.
+     *
+     * @param createdAtEpochSeconds build time of the graph (seconds since epoch)
      */
-    public String s3OutputKey() {
-        return s3OutputPrefix + regionName + ".pb";
+    public String s3OutputKey(long createdAtEpochSeconds) {
+        String version = VERSION_FORMAT.format(java.time.Instant.ofEpochSecond(createdAtEpochSeconds));
+        return s3OutputPrefix + regionName + "/" + version + ".pb";
     }
 
     // ── Accessors ─────────────────────────────────────────────────────────────

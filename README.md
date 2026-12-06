@@ -208,6 +208,10 @@ Attach a role with this inline policy to your EC2 instance:
 }
 ```
 
+`s3:ListBucket` is what the startup `HeadBucket` preflight needs (there is no
+`s3:HeadBucket` IAM action). Add `s3:GetObject` too if you keep the raw `.osm`
+files in the same bucket and download them with `aws s3 cp` (Step 2, option B).
+
 #### Step 2 — Get the OSM file onto the instance
 
 ```bash
@@ -224,9 +228,18 @@ sudo mount /dev/xvdf /data/osm
 
 #### Step 3 — Clone the repo and run
 
+On a small instance (t3.micro, 1 GB RAM) add swap first, otherwise the Maven
+build inside `docker build` can run out of memory:
+
 ```bash
-git clone git@github.com:da-fan1/NavigationService.git
-cd NavigationService
+sudo dd if=/dev/zero of=/swapfile bs=1M count=2048 && sudo chmod 600 /swapfile \
+  && sudo mkswap /swapfile && sudo swapon /swapfile
+```
+
+```bash
+sudo dnf install -y git        # Amazon Linux 2023
+git clone https://github.com/emilywwyx/navigation-service.git
+cd navigation-service
 
 ./scripts/deploy-ec2.sh \
   --region     lower-manhattan \
@@ -235,8 +248,18 @@ cd NavigationService
   --aws-region us-east-1
 ```
 
-The script installs Docker if missing, builds the image, and runs the converter.
-When it finishes:
+The script:
+
+1. installs Docker if missing (`dnf` on Amazon Linux 2023, `get.docker.com`
+   elsewhere) and starts the daemon;
+2. falls back to `sudo docker` when the current shell is not yet in the
+   `docker` group;
+3. builds the image with plain `docker build` (AL2023 ships no
+   `docker compose` plugin);
+4. runs the container with `--network host` so the AWS SDK can reach the
+   instance metadata service (IMDSv2) for the Instance Profile credentials.
+
+Each run uploads a new version. When it finishes:
 
 ```bash
 aws s3 ls s3://my-navigation-maps/maps/lower-manhattan/ --region us-east-1
@@ -273,6 +296,17 @@ schedules them independently across nodes. For large-scale fan-out, use
 Spring Boot REST API that loads pre-built `NavigationGraph` protobufs and
 serves shortest-path routing queries.
 
+Graphs are persisted in **LMDB** (`LmdbGraphStore`, the `@Primary` `GraphStore`),
+keyed by region name, so they survive restarts. Reads parse the protobuf
+straight from the memory-mapped value (zero copy). Settings live under
+`navigation.lmdb.*` (`path`, `map-size-bytes`).
+
+> lmdbjava reads `java.nio.Buffer.address` reflectively, which Java 17+ blocks.
+> The pom therefore passes
+> `--add-opens java.base/java.nio=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED`
+> to Surefire and `spring-boot:run`, and writes the same `Add-Opens` into the
+> jar manifest, so `java -jar` works without extra flags.
+
 ### REST API
 
 | Method | Path | Description |
@@ -305,15 +339,17 @@ curl -X POST http://localhost:8080/api/v1/routes \
 
 ---
 
-## Milestone 1 TODOs
+## Progress
 
-The following implementations are left as exercises:
-
-| File | Method | Task |
+| Milestone | File | Status |
 |---|---|---|
-| `navigation-core/.../OsmGraphBuilder.java` | `build()` | Implement junction detection, way splitting, and edge generation to convert `List<OsmElement>` into a `NavigationGraph` protobuf. Helper methods (`haversineMeters`, `toRoadType`, `isRoutable`, `isOneWay`, etc.) are provided. |
-| `map-converter/.../S3Uploader.java` | `upload()` | Use AWS SDK v2 `PutObject` to upload serialised protobuf bytes to S3. |
-| `map-converter/.../S3Uploader.java` | `verifyBucketAccess()` | Use `HeadBucket` for a fail-fast preflight check at task startup. |
+| 1 | `navigation-core/.../OsmGraphBuilder.java` – `build()` | ✅ junction detection, way splitting, one-way handling, edge generation |
+| 1 | `map-converter/.../S3Uploader.java` – `upload()` / `verifyBucketAccess()` | ✅ `PutObject` to a versioned key; `HeadBucket` preflight |
+| 1 | `map-converter/.../ConverterConfig.java` – `s3OutputKey()` | ✅ `maps/{region}/{yyyyMMdd'T'HHmmss'Z'}.pb`, every run kept as a version |
+| 1 | `scripts/deploy-ec2.sh` | ✅ works on Amazon Linux 2023 (Instance Profile, no static keys) |
+| 2 | `navigation-service/.../LmdbGraphStore.java` | ✅ LMDB persistence, with `LmdbGraphStoreTest` |
+| – | `navigation-service/.../DijkstraRouter.java`, `AStarRouter.java` | ⏳ edge relaxation + path reconstruction (`/api/v1/routes` returns no steps yet) |
+| – | `map-converter/k8s/job.yaml` | ⏳ image, ServiceAccount (IRSA), PVC placeholders |
 
 ### Verifying your implementation
 
